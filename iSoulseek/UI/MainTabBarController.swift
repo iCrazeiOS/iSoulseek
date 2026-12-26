@@ -1,3 +1,4 @@
+import Combine
 import UIKit
 
 /// Top-level container once the user is signed in.
@@ -9,6 +10,8 @@ final class MainTabBarController: UITabBarController {
 
     private let client: SoulseekClient
     private var transfers: TransfersViewController?
+    private var cancellables = Set<AnyCancellable>()
+    private var activeTransferIDs: Set<UInt32> = []
 
     init(client: SoulseekClient) {
         self.client = client
@@ -39,7 +42,33 @@ final class MainTabBarController: UITabBarController {
             wrap(settings, title: "Settings", symbol: "gearshape"),
         ]
 
+        client.transferChanges
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] transfer in
+                guard let self else { return }
+                if transfer.state.isActive {
+                    self.activeTransferIDs.insert(transfer.id)
+                } else {
+                    self.activeTransferIDs.remove(transfer.id)
+                }
+                self.updateTransfersBadge()
+            }
+            .store(in: &cancellables)
+
+        client.stateChanges
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] state in
+                guard !state.isLoggedIn else { return }
+                self?.activeTransferIDs.removeAll()
+                self?.updateTransfersBadge()
+            }
+            .store(in: &cancellables)
+
         open(client.store.startupTab)
+    }
+
+    private func updateTransfersBadge() {
+        transfers?.tabBarItem.badgeValue = activeTransferIDs.isEmpty ? nil : "\(activeTransferIDs.count)"
     }
 
     /// Shows `tab`, choosing the Downloaded segment for `.downloads` so the quick action lands on
